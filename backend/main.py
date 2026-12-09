@@ -17,6 +17,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
+from detector import get_detector
 from pipeline import get_reader, translate_page
 from translators import get_translator
 
@@ -75,7 +76,8 @@ def remember(chapter: str, pairs: list[tuple[str, str]]) -> None:
 async def lifespan(_app):
     log.info("Carregando OCR (na primeira vez baixa os modelos)...")
     get_reader()
-    log.info("Pronto. Tradutor: %s", translator.name)
+    det = get_detector()
+    log.info("Pronto. Tradutor: %s | Detector: %s", translator.name, det.name if det else "branco do balão")
     yield
 
 
@@ -85,7 +87,8 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 
 @app.get("/health")
 def health():
-    return {"ok": True, "translator": translator.name, "cache": len(_cache)}
+    det = get_detector()
+    return {"ok": True, "translator": translator.name, "detector": det.name if det else "off", "cache": len(_cache)}
 
 
 @app.post("/translate")

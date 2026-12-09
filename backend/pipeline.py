@@ -183,6 +183,47 @@ def attach_balloons(img: np.ndarray, bubbles: list[Bubble]) -> tuple[list[Bubble
     return reading_order(out), labels
 
 
+def attach_detected(groups: list[Bubble], dets) -> list[Bubble] | None:
+    """Usa as detecções da rede neural: cada grupo de texto vai pro balão detectado que o contém;
+    grupos fora de qualquer balão/texto detectado são descartados (ruído do OCR no desenho)."""
+    if not dets:
+        return None
+    balloons = sorted(
+        (d for d in dets if d.kind == "bubble"),
+        key=lambda d: (d.box[2] - d.box[0]) * (d.box[3] - d.box[1]),  # menor primeiro
+    )
+    texts = [d for d in dets if d.kind != "bubble"]
+
+    def inside(d, x, y, m=0.0):
+        x0, y0, x1, y1 = d.box
+        return x0 - m <= x <= x1 + m and y0 - m <= y <= y1 + m
+
+    by_det: dict[int, list[Bubble]] = {}
+    out: list[Bubble] = []
+    for g in groups:
+        x0, y0, x1, y1 = g.box
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        owner = None
+        for i, d in enumerate(balloons):
+            if inside(d, cx, cy) and (
+                d.mask is None
+                or d.mask[min(int(cy), d.mask.shape[0] - 1), min(int(cx), d.mask.shape[1] - 1)]
+            ):
+                owner = i
+                break
+        if owner is not None:
+            by_det.setdefault(owner, []).append(g)
+        elif any(inside(d, cx, cy, g.line_h) for d in texts):
+            out.append(g)  # texto fora de balão (narração, placa...)
+    for i, gs in by_det.items():
+        gs.sort(key=lambda g: (g.box[1], -g.box[0]))
+        merged = make_bubble([ln for g in gs for ln in g.lines])
+        x0, y0, x1, y1 = balloons[i].box
+        merged.meta = {"rect": (x0, y0, x1 - x0, y1 - y0), "mask": balloons[i].mask}
+        out.append(merged)
+    return reading_order(out)
+
+
 def join_lines(parts: list[str]) -> str:
     out = ""
     for t in parts:
@@ -210,25 +251,57 @@ def normalize_text(text: str) -> tuple[str, bool]:
 # ---------------------------------------------------------------- limpeza
 
 
-def clean_balloon(img: np.ndarray, b: Bubble, labels: np.ndarray) -> None:
-    """Apaga TODO o texto dentro do balão (até o que o OCR não detectou):
-    tudo que é escuro e está cercado pelo branco do balão, desde que tenha tamanho de letra."""
+def _balloon_interior(img: np.ndarray, b: Bubble, labels: np.ndarray | None):
+    """Interior do balão (recortado no retângulo dele) e a parte branca desse interior."""
     lx, ly, lw, lh = b.meta["rect"]
-    comp = (labels[ly:ly + lh, lx:lx + lw] == b.meta["label"]).astype(np.uint8) * 255
+    gray = cv2.cvtColor(img[ly:ly + lh, lx:lx + lw], cv2.COLOR_RGB2GRAY)
+    mask = b.meta.get("mask")
+    if mask is not None:
+        # máscara do modelo de segmentação: encolhe um pouco pra não apagar o contorno do balão
+        k = max(3, int(b.line_h * 0.25)) | 1
+        interior = cv2.erode(mask[ly:ly + lh, lx:lx + lw], np.ones((k, k), np.uint8))
+        white = ((gray > 200) & (interior > 0)).astype(np.uint8) * 255
+        return interior, white
+    if "label" in b.meta and labels is not None:
+        comp = (labels[ly:ly + lh, lx:lx + lw] == b.meta["label"]).astype(np.uint8) * 255
+    else:
+        # só temos a caixa do detector: o balão é a maior região branca dentro dela.
+        # (funciona mesmo com balão cortado pela borda do painel, porque recortamos na caixa)
+        n, lab, st, _ = cv2.connectedComponentsWithStats((gray > 200).astype(np.uint8), connectivity=4)
+        if n <= 1:
+            return None
+        i = 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))
+        if st[i, cv2.CC_STAT_AREA] < 0.35 * lw * lh:
+            return None  # balão escuro/colorido ou caixa errada: deixa a limpeza por linha cuidar
+        comp = (lab == i).astype(np.uint8) * 255
     contours, _ = cv2.findContours(comp, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     filled = np.zeros_like(comp)
     cv2.drawContours(filled, contours, -1, 255, -1)
-    holes = cv2.bitwise_and(filled, cv2.bitwise_not(comp))
+    return filled, comp
+
+
+def clean_balloon(img: np.ndarray, b: Bubble, labels: np.ndarray | None = None) -> bool:
+    """Apaga TODO o texto dentro do balão (até o que o OCR não detectou):
+    tudo que é escuro, está dentro do balão e tem tamanho de letra. Devolve False se não deu."""
+    got = _balloon_interior(img, b, labels)
+    if got is None:
+        return False
+    interior, white = got
+    if not (white > 0).any():
+        return False
+    lx, ly, lw, lh = b.meta["rect"]
+    holes = cv2.bitwise_and(interior, cv2.bitwise_not(white))
     n, hl, hs, _ = cv2.connectedComponentsWithStats(holes, connectivity=8)
-    erase = np.zeros_like(comp)
+    erase = np.zeros_like(interior)
     for i in range(1, n):
         if hs[i, 3] <= 2.5 * b.line_h and hs[i, 2] <= 0.95 * lw:  # tamanho de letra, não arte
             erase[hl == i] = 255
-    erase = cv2.bitwise_and(cv2.dilate(erase, np.ones((3, 3), np.uint8)), filled)
+    erase = cv2.bitwise_and(cv2.dilate(erase, np.ones((3, 3), np.uint8)), interior)
     region = img[ly:ly + lh, lx:lx + lw]
-    color = np.median(region[comp > 0], axis=0).astype(np.uint8)
+    color = np.median(region[white > 0], axis=0).astype(np.uint8)
     region[erase > 0] = color
     b.bg = tuple(int(c) for c in color)
+    return True
 
 
 def clean_text(img: np.ndarray, bubbles: list[Bubble], labels: np.ndarray | None = None) -> np.ndarray:
@@ -236,10 +309,7 @@ def clean_text(img: np.ndarray, bubbles: list[Bubble], labels: np.ndarray | None
     img = img.copy()
     H, W = img.shape[:2]
     mask = np.zeros((H, W), np.uint8)
-    if labels is not None:
-        for b in bubbles:
-            if "label" in b.meta:
-                clean_balloon(img, b, labels)
+    done = {id(b) for b in bubbles if "rect" in b.meta and clean_balloon(img, b, labels)}
 
     def ring_of(x0, y0, x1, y1):
         return np.concatenate(
@@ -247,6 +317,8 @@ def clean_text(img: np.ndarray, bubbles: list[Bubble], labels: np.ndarray | None
         ).astype(np.float32)
 
     for b in bubbles:
+        if id(b) in done:
+            continue
         # 1) balão inteiro: se a borda em volta do bloco de texto é lisa, apaga tudo
         #    (pega também letras soltas que o OCR não detectou, tipo um "I" isolado)
         pad = max(3, int(b.line_h * 0.3))
@@ -368,10 +440,20 @@ def render(img: Image.Image, bubbles: list[Bubble]) -> Image.Image:
 # ---------------------------------------------------------------- tudo junto
 
 
-def translate_page(data: bytes, translator, ocr=detect_lines, context: dict | None = None) -> tuple[bytes, list[Bubble]]:
+def translate_page(
+    data: bytes, translator, ocr=detect_lines, context: dict | None = None, detector="auto"
+) -> tuple[bytes, list[Bubble]]:
     pil = Image.open(io.BytesIO(data)).convert("RGB")
     arr = np.array(pil)
-    bubbles, labels = attach_balloons(arr, group_lines(ocr(arr)))
+    if detector == "auto":
+        from detector import get_detector
+
+        detector = get_detector()
+    groups = group_lines(ocr(arr))
+    labels = None
+    bubbles = attach_detected(groups, detector.detect(arr)) if (detector and groups) else None
+    if bubbles is None:  # sem detector (ou ele não achou nada): detecção pelo branco do balão
+        bubbles, labels = attach_balloons(arr, groups)
     if bubbles:
         translations = translator.translate([b.text for b in bubbles], context)
         for b, t in zip(bubbles, translations):

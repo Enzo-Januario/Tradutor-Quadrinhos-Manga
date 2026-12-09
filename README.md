@@ -52,6 +52,19 @@ só um balão que continuar falhando fica no original.
   A seção `"*"` vale para tudo; uma seção com um pedaço da URL (ex.: `"one-piece"`) vale só
   para aquele mangá. Pode editar com o servidor ligado.
 
+### Detector de balões (rede neural)
+
+| Modo | Como ativar | O que é |
+|---|---|---|
+| Modelo pronto (padrão) | nada a fazer | RT-DETR-v2 [`ogkalu/comic-text-and-bubble-detector`](https://huggingface.co/ogkalu/comic-text-and-bubble-detector) (Apache-2.0); baixa ~170 MB na 1ª vez |
+| Seu modelo treinado | `$env:BALLOON_MODEL="models\best.pt"` + `pip install ultralytics` | YOLO-seg treinado com `treino/treinar_detector_baloes.ipynb` no Colab |
+| Desligado | `$env:BALLOON_DETECTOR="off"` | Detecção pelo branco do balão (sem rede neural) |
+
+Com detector, o tradutor junta os blocos de texto do mesmo balão, apaga todo o texto dentro dele
+(inclusive o que o OCR não leu), centraliza a tradução, funciona com balões cortados pela borda
+do painel e ignora "texto" que o OCR inventa no meio do desenho. Ajuste a sensibilidade com
+`DETECTOR_THRESHOLD` (padrão 0.35). Se o detector não carregar, o servidor avisa e usa o modo sem rede neural.
+
 ### Fonte
 
 Ele procura, nessa ordem: `FONT_PATH`, qualquer `.ttf/.otf` em `backend/fonts/`, Comic Sans Bold /
