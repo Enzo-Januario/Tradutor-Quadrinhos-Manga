@@ -1,0 +1,17 @@
+img.mt-queued {
+  outline: 3px dashed rgba(255, 165, 0, 0.5) !important;
+  outline-offset: -3px;
+}
+img.mt-working {
+  outline: 3px solid #ffa500 !important;
+  outline-offset: -3px;
+  animation: mt-pulse 0.9s infinite alternate;
+}
+img.mt-error {
+  outline: 3px solid #e53935 !important;
+  outline-offset: -3px;
+}
+@keyframes mt-pulse {
+  from { outline-color: rgba(255, 165, 0, 0.2); }
+  to { outline-color: rgba(255, 165, 0, 1); }
+}

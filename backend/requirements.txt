@@ -1,0 +1,11 @@
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+easyocr>=1.7
+opencv-python-headless>=4.9
+pillow>=10.1
+numpy>=1.26
+deep-translator>=1.11
+requests>=2.31
+# opcional, só se usar TRANSLATOR=claude
+anthropic>=0.40
