@@ -19,6 +19,7 @@ from fastapi.responses import Response
 
 from detector import get_detector
 from pipeline import get_reader, translate_page
+from reader import get_text_reader
 from translators import get_translator
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -83,7 +84,11 @@ async def lifespan(_app):
     log.info("Carregando OCR (na primeira vez baixa os modelos)...")
     get_reader()
     det = get_detector()
-    log.info("Pronto. Tradutor: %s | Detector: %s", translator.name, det.name if det else "branco do balão")
+    rd = get_text_reader()
+    log.info(
+        "Pronto. Tradutor: %s | Detector: %s | Leitura: %s",
+        translator.name, det.name if det else "branco do balão", rd.name if rd else "EasyOCR",
+    )
     yield
 
 
@@ -110,9 +115,9 @@ def translate(file: UploadFile = File(...), page: str = Form("")):
         remember(chapter, pairs)
         return Response(out, media_type="image/png", headers={"X-Cache": "hit"})
 
-    t0 = time.time()
     try:
         with _work_lock:
+            t0 = time.time()  # mede só o processamento, não a espera na fila
             terms, notes = load_glossary(page)
             context = {"glossary": terms, "notes": notes, "previous": list(_contexts.get(chapter, []))}
             out, bubbles = translate_page(data, translator, context=context)

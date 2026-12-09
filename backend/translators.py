@@ -20,9 +20,9 @@ SYSTEM = (
     "traduzidas: use para manter nomes, pronomes, tom e continuidade, mas NÃO as traduza de novo. "
     'Se vier "notas", são informações sobre os personagens (gênero, quem fala com quem): '
     "use para acertar concordância de gênero e número. "
-    'Traduza só a lista "textos". '
-    'Responda APENAS com JSON no formato {"traducoes": ["...", "..."]}, '
-    "com o mesmo número de itens de \"textos\" e na mesma ordem."
+    'Traduza só "textos", que vem numerado: {"1": "...", "2": "..."} (um número por balão). '
+    'Responda APENAS com JSON no formato {"traducoes": {"1": "...", "2": "..."}}, '
+    "com exatamente os mesmos números: uma tradução por número, sem juntar nem dividir balões."
 )
 
 
@@ -35,18 +35,27 @@ def _payload(texts: list[str], context: dict | None = None) -> str:
             data["glossario"] = context["glossary"]
         if context.get("previous"):
             data["contexto_anterior"] = [{"en": en, "pt": pt} for en, pt in context["previous"]]
-    data["textos"] = texts
+    data["textos"] = {str(i + 1): t for i, t in enumerate(texts)}
     return json.dumps(data, ensure_ascii=False)
 
 
-def _parse(raw: str, n: int) -> list[str]:
+def _parse(raw: str, n: int) -> list[str | None]:
+    """Lê {"traducoes": {"1": ..., "2": ...}}. Número que faltar vira None (só ele é refeito).
+    Aceita também lista, se vier com a quantidade certa."""
     m = re.search(r"\{.*\}", raw, re.S)
     if not m:
         raise ValueError(f"resposta sem JSON: {raw[:200]}")
-    out = json.loads(m.group(0))["traducoes"]
-    if len(out) != n:
-        raise ValueError(f"esperava {n} traduções, veio {len(out)}")
-    return [str(x) for x in out]
+    out = json.loads(m.group(0)).get("traducoes")
+    if isinstance(out, dict):
+        norm = {str(k).strip("[] "): v for k, v in out.items()}
+        res = [norm.get(str(i + 1)) for i in range(n)]
+        res = [str(x).strip() if isinstance(x, (str, int, float)) and str(x).strip() else None for x in res]
+        if all(x is None for x in res):
+            raise ValueError("nenhuma tradução com os números esperados")
+        return res
+    if isinstance(out, list) and len(out) == n:
+        return [str(x) for x in out]
+    raise ValueError(f"esperava {n} traduções numeradas, veio {type(out).__name__} com {len(out or [])}")
 
 
 class GoogleTranslator:
@@ -109,6 +118,7 @@ class OllamaTranslator:
     def __init__(self):
         self.model = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
         self.url = os.getenv("OLLAMA_URL", "http://localhost:11434")
+        self.name = f"ollama ({self.model})"
 
     def translate(self, texts: list[str], context: dict | None = None) -> list[str]:
         import requests
@@ -165,22 +175,27 @@ class WithFallback:
         self.name = primary.name
 
     def translate(self, texts: list[str], context: dict | None = None) -> list[str]:
+        out: list[str | None] = [None] * len(texts)
         for attempt in range(2):
             try:
-                return self.primary.translate(texts, context)
+                out = self.primary.translate(texts, context)
+                break
             except Exception as e:  # noqa: BLE001
                 log.warning("%s falhou na página (tentativa %d): %s", self.name, attempt + 1, e)
-        out = []
-        for t in texts:
+        missing = [i for i, x in enumerate(out) if not x]
+        if missing and len(missing) < len(texts):
+            log.info("%s: refazendo só %d de %d balões", self.name, len(missing), len(texts))
+        for i in missing:  # só os balões que faltaram
+            t = texts[i]
             try:
-                out.append(self.primary.translate([t], context)[0])
+                out[i] = self.primary.translate([t], context)[0] or t
             except Exception as e:  # noqa: BLE001
                 log.warning("%s falhou no balão %r: %s", self.name, t, e)
                 try:
-                    out.append(self.fallback.translate([t])[0])
+                    out[i] = self.fallback.translate([t])[0]
                 except Exception:  # noqa: BLE001
-                    out.append(t)
-        return out
+                    out[i] = t
+        return [x or t for x, t in zip(out, texts)]
 
 
 def get_translator():

@@ -464,8 +464,19 @@ def render(img: Image.Image, bubbles: list[Bubble]) -> Image.Image:
 
 
 def translate_page(
-    data: bytes, translator, ocr=detect_lines, context: dict | None = None, detector="auto"
+    data: bytes, translator, ocr=detect_lines, context: dict | None = None, detector="auto", reader="auto"
 ) -> tuple[bytes, list[Bubble]]:
+    import logging
+    import time
+
+    times: dict[str, float] = {}
+    clock = [time.time()]
+
+    def lap(name: str) -> None:
+        now = time.time()
+        times[name] = now - clock[0]
+        clock[0] = now
+
     pil = Image.open(io.BytesIO(data)).convert("RGB")
     arr = np.array(pil)
     if detector == "auto":
@@ -473,16 +484,34 @@ def translate_page(
 
         detector = get_detector()
     groups = group_lines(ocr(arr))
+    lap("ocr")
     labels = None
     bubbles = attach_detected(groups, detector.detect(arr)) if (detector and groups) else None
+    lap("detector")
     if bubbles is None:  # sem detector (ou ele não achou nada): detecção pelo branco do balão
         bubbles, labels = attach_balloons(arr, groups)
+    if reader == "auto":
+        from reader import get_text_reader
+
+        reader = get_text_reader()
+    if reader and bubbles:
+        # relê cada balão com o modelo de visão (antes de apagar o texto original!)
+        for b, text in zip(bubbles, reader.read(arr, bubbles)):
+            if text:
+                b.text, upper = normalize_text(text)
+                b.was_upper = b.was_upper or upper  # o OCR vê bem se era tudo maiúsculo
+        lap("leitura")
     if bubbles:
         translations = translator.translate([b.text for b in bubbles], context)
+        lap("traducao")
         for b, t in zip(bubbles, translations):
             b.translation = t
         arr = clean_text(arr, bubbles, labels)
         pil = render(Image.fromarray(arr), bubbles)
     out = io.BytesIO()
     pil.save(out, format="PNG")
+    lap("desenho")
+    logging.getLogger("tradutor").info(
+        "  tempos: %s", " | ".join(f"{k} {v:.1f}s" for k, v in times.items())
+    )
     return out.getvalue(), bubbles
