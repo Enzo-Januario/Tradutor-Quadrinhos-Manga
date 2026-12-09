@@ -15,13 +15,24 @@ SYSTEM = (
     "de cada personagem. Seja conciso para caber no balão. Os textos vieram de OCR e podem ter "
     "pequenos erros: corrija pelo contexto. Os itens estão em ordem de leitura e fazem parte da "
     "mesma página, então use os vizinhos como contexto. "
+    'Se vier "glossario", use EXATAMENTE aquelas traduções para esses nomes e termos. '
+    'Se vier "contexto_anterior", são falas das páginas anteriores do mesmo capítulo, já '
+    "traduzidas: use para manter nomes, pronomes, tom e continuidade, mas NÃO as traduza de novo. "
+    'Traduza só a lista "textos". '
     'Responda APENAS com JSON no formato {"traducoes": ["...", "..."]}, '
-    "com o mesmo número de itens e na mesma ordem."
+    "com o mesmo número de itens de \"textos\" e na mesma ordem."
 )
 
 
-def _payload(texts: list[str]) -> str:
-    return json.dumps({"textos": texts}, ensure_ascii=False)
+def _payload(texts: list[str], context: dict | None = None) -> str:
+    data: dict = {}
+    if context:
+        if context.get("glossary"):
+            data["glossario"] = context["glossary"]
+        if context.get("previous"):
+            data["contexto_anterior"] = [{"en": en, "pt": pt} for en, pt in context["previous"]]
+    data["textos"] = texts
+    return json.dumps(data, ensure_ascii=False)
 
 
 def _parse(raw: str, n: int) -> list[str]:
@@ -61,7 +72,8 @@ class GoogleTranslator:
             "Espere alguns minutos ou use TRANSLATOR=ollama."
         )
 
-    def translate(self, texts: list[str]) -> list[str]:
+    def translate(self, texts: list[str], context: dict | None = None) -> list[str]:
+        # o Google não usa contexto nem glossário (só os tradutores com LLM usam)
         # agrupa os balões em blocos de até MAX_CHARS, um balão por linha
         chunks, cur = [], []
         for t in texts:
@@ -94,7 +106,7 @@ class OllamaTranslator:
         self.model = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
         self.url = os.getenv("OLLAMA_URL", "http://localhost:11434")
 
-    def translate(self, texts: list[str]) -> list[str]:
+    def translate(self, texts: list[str], context: dict | None = None) -> list[str]:
         import requests
 
         r = requests.post(
@@ -106,7 +118,7 @@ class OllamaTranslator:
                 "options": {"temperature": 0.3},
                 "messages": [
                     {"role": "system", "content": SYSTEM},
-                    {"role": "user", "content": _payload(texts)},
+                    {"role": "user", "content": _payload(texts, context)},
                 ],
             },
             timeout=300,
@@ -126,12 +138,12 @@ class ClaudeTranslator:
         self.client = anthropic.Anthropic()
         self.model = os.getenv("CLAUDE_MODEL", "claude-haiku-5-5")
 
-    def translate(self, texts: list[str]) -> list[str]:
+    def translate(self, texts: list[str], context: dict | None = None) -> list[str]:
         msg = self.client.messages.create(
             model=self.model,
             max_tokens=4096,
             system=SYSTEM,
-            messages=[{"role": "user", "content": _payload(texts)}],
+            messages=[{"role": "user", "content": _payload(texts, context)}],
         )
         raw = "".join(b.text for b in msg.content if b.type == "text")
         return _parse(raw, len(texts))
@@ -148,16 +160,16 @@ class WithFallback:
         self.fallback = GoogleTranslator()
         self.name = primary.name
 
-    def translate(self, texts: list[str]) -> list[str]:
+    def translate(self, texts: list[str], context: dict | None = None) -> list[str]:
         for attempt in range(2):
             try:
-                return self.primary.translate(texts)
+                return self.primary.translate(texts, context)
             except Exception as e:  # noqa: BLE001
                 log.warning("%s falhou na página (tentativa %d): %s", self.name, attempt + 1, e)
         out = []
         for t in texts:
             try:
-                out.append(self.primary.translate([t])[0])
+                out.append(self.primary.translate([t], context)[0])
             except Exception as e:  # noqa: BLE001
                 log.warning("%s falhou no balão %r: %s", self.name, t, e)
                 try:

@@ -74,13 +74,13 @@
 
     let res;
     if (src.startsWith("blob:") || src.startsWith("data:")) {
-      res = await send({ type: "translate", dataUrl: await toDataUrl(src) });
+      res = await send({ type: "translate", page: location.href, dataUrl: await toDataUrl(src) });
     } else {
-      res = await send({ type: "translate", src });
+      res = await send({ type: "translate", page: location.href, src });
       if (!res?.ok && !/backend/.test(res?.error || "")) {
         // site bloqueou o download direto (ex.: exige Referer) -> tenta pelo canvas
         try {
-          res = await send({ type: "translate", dataUrl: canvasDataUrl(img) });
+          res = await send({ type: "translate", page: location.href, dataUrl: canvasDataUrl(img) });
         } catch {}
       }
     }

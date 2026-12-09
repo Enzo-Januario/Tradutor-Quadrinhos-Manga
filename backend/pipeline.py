@@ -368,12 +368,12 @@ def render(img: Image.Image, bubbles: list[Bubble]) -> Image.Image:
 # ---------------------------------------------------------------- tudo junto
 
 
-def translate_page(data: bytes, translator, ocr=detect_lines) -> tuple[bytes, list[Bubble]]:
+def translate_page(data: bytes, translator, ocr=detect_lines, context: dict | None = None) -> tuple[bytes, list[Bubble]]:
     pil = Image.open(io.BytesIO(data)).convert("RGB")
     arr = np.array(pil)
     bubbles, labels = attach_balloons(arr, group_lines(ocr(arr)))
     if bubbles:
-        translations = translator.translate([b.text for b in bubbles])
+        translations = translator.translate([b.text for b in bubbles], context)
         for b, t in zip(bubbles, translations):
             b.translation = t
         arr = clean_text(arr, bubbles, labels)

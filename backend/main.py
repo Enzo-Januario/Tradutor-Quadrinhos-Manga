@@ -3,13 +3,17 @@
 Rodar:  uvicorn main:app --port 8000
 """
 import hashlib
+import json
 import logging
+import re
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
+from pathlib import Path
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
@@ -20,9 +24,51 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("tradutor")
 
 translator = get_translator()
-_cache: "OrderedDict[str, bytes]" = OrderedDict()
+GLOSSARY_FILE = Path(__file__).with_name("glossario.json")
+CONTEXT_LINES = 25  # quantas falas anteriores do capítulo o LLM recebe
+
+_cache: "OrderedDict[str, tuple[bytes, list[tuple[str, str]]]]" = OrderedDict()
 CACHE_MAX = 300
+_contexts: "OrderedDict[str, deque]" = OrderedDict()  # capítulo -> últimas falas (en, pt)
 _work_lock = threading.Lock()  # OCR/GPU: uma página por vez
+
+
+def chapter_key(url: str) -> str:
+    """Mesmo capítulo = mesma URL sem ?query/#hash e sem o número de página no final."""
+    if not url:
+        return ""
+    parts = urlsplit(url)
+    path = re.sub(r"/(page[-_]?)?\d+/?$", "", parts.path.rstrip("/"))
+    return f"{parts.netloc}{path}"
+
+
+def load_glossary(url: str) -> dict[str, str]:
+    """Lê glossario.json a cada página (dá pra editar sem reiniciar o servidor).
+    A chave "*" vale pra tudo; outras chaves valem quando aparecem na URL."""
+    try:
+        data = json.loads(GLOSSARY_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except Exception as e:  # noqa: BLE001
+        log.warning("glossario.json inválido: %s", e)
+        return {}
+    out: dict[str, str] = {}
+    for key, terms in data.items():
+        if key.startswith("_") or not isinstance(terms, dict):
+            continue
+        if key == "*" or key.lower() in url.lower():
+            out.update(terms)
+    return out
+
+
+def remember(chapter: str, pairs: list[tuple[str, str]]) -> None:
+    if not chapter or not pairs:
+        return
+    ctx = _contexts.setdefault(chapter, deque(maxlen=CONTEXT_LINES))
+    _contexts.move_to_end(chapter)
+    ctx.extend(pairs)
+    while len(_contexts) > 50:
+        _contexts.popitem(last=False)
 
 
 @asynccontextmanager
@@ -43,27 +89,39 @@ def health():
 
 
 @app.post("/translate")
-def translate(file: UploadFile = File(...)):
+def translate(file: UploadFile = File(...), page: str = Form("")):
     data = file.file.read()
     if not data:
         raise HTTPException(400, "imagem vazia")
+    chapter = chapter_key(page)
     key = hashlib.sha1(data).hexdigest()
     if key in _cache:
         _cache.move_to_end(key)
-        return Response(_cache[key], media_type="image/png", headers={"X-Cache": "hit"})
+        out, pairs = _cache[key]
+        remember(chapter, pairs)
+        return Response(out, media_type="image/png", headers={"X-Cache": "hit"})
 
     t0 = time.time()
     try:
         with _work_lock:
-            out, bubbles = translate_page(data, translator)
+            context = {
+                "glossary": load_glossary(page),
+                "previous": list(_contexts.get(chapter, [])),
+            }
+            out, bubbles = translate_page(data, translator, context=context)
+            pairs = [(b.text, b.translation) for b in bubbles if b.translation]
+            remember(chapter, pairs)
     except Exception as e:  # noqa: BLE001
         log.exception("falha ao traduzir")
         raise HTTPException(500, f"falha ao traduzir: {e}") from e
 
-    log.info("página traduzida: %d balões em %.1fs", len(bubbles), time.time() - t0)
+    log.info(
+        "página traduzida: %d balões em %.1fs (contexto: %d falas, glossário: %d termos)",
+        len(bubbles), time.time() - t0, len(context["previous"]), len(context["glossary"]),
+    )
     for b in bubbles:
         log.debug("  %r -> %r", b.text, b.translation)
-    _cache[key] = out
+    _cache[key] = (out, pairs)
     if len(_cache) > CACHE_MAX:
         _cache.popitem(last=False)
     return Response(out, media_type="image/png", headers={"X-Cache": "miss"})

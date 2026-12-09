@@ -41,7 +41,16 @@ TRANSLATOR=ollama OLLAMA_MODEL=qwen2.5:7b uvicorn main:app --port 8000
 TRANSLATOR=claude ANTHROPIC_API_KEY=sk-... uvicorn main:app --port 8000
 ```
 
-Se o LLM falhar, o servidor cai automaticamente para o Google.
+Se o LLM falhar na página inteira, o servidor tenta de novo e depois traduz balão por balão;
+só um balão que continuar falhando fica no original.
+
+### Contexto e glossário (Ollama/Claude)
+
+- **Contexto:** o servidor lembra as últimas 25 falas de cada capítulo e manda junto para o LLM,
+  mantendo nomes, pronomes e tom consistentes entre páginas.
+- **Glossário:** edite `backend/glossario.json` para fixar como nomes e termos são traduzidos.
+  A seção `"*"` vale para tudo; uma seção com um pedaço da URL (ex.: `"one-piece"`) vale só
+  para aquele mangá. Pode editar com o servidor ligado.
 
 ### Fonte
 

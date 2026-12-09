@@ -1,0 +1,11 @@
+{
+  "_como_usar": "Termos aqui são traduzidos sempre do mesmo jeito (só com TRANSLATOR=ollama ou claude). A seção '*' vale para todos os mangás. Para valer só num mangá, crie uma seção com um pedaço da URL dele (ex.: 'one-piece'). Pode editar com o servidor ligado; vale a partir da próxima página.",
+  "*": {
+    "Onii-chan": "Onii-chan",
+    "Senpai": "Senpai"
+  },
+  "exemplo-de-manga": {
+    "Twilight Realm": "Reino do Crepúsculo",
+    "Hero of Time": "Herói do Tempo"
+  }
+}
