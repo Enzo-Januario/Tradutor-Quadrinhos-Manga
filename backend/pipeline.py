@@ -174,13 +174,30 @@ def attach_balloons(img: np.ndarray, bubbles: list[Bubble]) -> tuple[list[Bubble
             continue
         by_label.setdefault(lab, []).append(b)
 
-    out = loose
+    out = drop_sfx(loose, [g for gs in by_label.values() for g in gs])
     for lab, group in by_label.items():
         group.sort(key=lambda g: (g.box[1], -g.box[0]))  # bloco de cima primeiro
         merged = make_bubble([ln for g in group for ln in g.lines])
         merged.meta = {"label": lab, "rect": tuple(int(v) for v in stats[lab][:4])}
         out.append(merged)
     return reading_order(out), labels
+
+
+def is_sfx(g: Bubble, ref_h: float | None) -> bool:
+    """Onomatopeia/efeito sonoro fora de balão: letras grandes demais ou poucas letras repetidas
+    (HUOOO, BAM, DOOOM). Essas ficam como estão, sem apagar nem traduzir."""
+    letters = [c.lower() for c in g.text if c.isalpha()]
+    if not letters:
+        return True
+    if len(letters) <= 10 and len(set(letters)) <= 3:
+        return True
+    return bool(ref_h) and g.line_h > 1.6 * ref_h
+
+
+def drop_sfx(loose: list[Bubble], ref: list[Bubble]) -> list[Bubble]:
+    base = ref or loose
+    ref_h = float(np.median([g.line_h for g in base])) if base else None
+    return [g for g in loose if not is_sfx(g, ref_h)]
 
 
 def attach_detected(groups: list[Bubble], dets) -> list[Bubble] | None:
@@ -217,6 +234,7 @@ def attach_detected(groups: list[Bubble], dets) -> list[Bubble] | None:
             # texto fora de balão (narração, placa...). Se o modelo só detecta balões
             # (sem classe de texto), não dá pra filtrar ruído: mantém tudo.
             out.append(g)
+    out = drop_sfx(out, [g for gs in by_det.values() for g in gs])
     for i, gs in by_det.items():
         gs.sort(key=lambda g: (g.box[1], -g.box[0]))
         merged = make_bubble([ln for g in gs for ln in g.lines])
@@ -236,6 +254,7 @@ def join_lines(parts: list[str]) -> str:
             out += " " + t
         else:
             out = t
+    out = re.sub(r"_+(?=\s|$)", "...", out)  # OCR lê "..." como "_"
     return re.sub(r"\s+", " ", out).strip()
 
 
@@ -254,16 +273,14 @@ def normalize_text(text: str) -> tuple[str, bool]:
 
 
 def _balloon_interior(img: np.ndarray, b: Bubble, labels: np.ndarray | None):
-    """Interior do balão (recortado no retângulo dele) e a parte branca desse interior."""
+    """Máscara do interior do balão, recortada no retângulo dele."""
     lx, ly, lw, lh = b.meta["rect"]
     gray = cv2.cvtColor(img[ly:ly + lh, lx:lx + lw], cv2.COLOR_RGB2GRAY)
     mask = b.meta.get("mask")
     if mask is not None:
         # máscara do modelo de segmentação: encolhe um pouco pra não apagar o contorno do balão
         k = max(3, int(b.line_h * 0.25)) | 1
-        interior = cv2.erode(mask[ly:ly + lh, lx:lx + lw], np.ones((k, k), np.uint8))
-        white = ((gray > 200) & (interior > 0)).astype(np.uint8) * 255
-        return interior, white
+        return cv2.erode(mask[ly:ly + lh, lx:lx + lw], np.ones((k, k), np.uint8))
     if "label" in b.meta and labels is not None:
         comp = (labels[ly:ly + lh, lx:lx + lw] == b.meta["label"]).astype(np.uint8) * 255
     else:
@@ -279,19 +296,24 @@ def _balloon_interior(img: np.ndarray, b: Bubble, labels: np.ndarray | None):
     contours, _ = cv2.findContours(comp, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     filled = np.zeros_like(comp)
     cv2.drawContours(filled, contours, -1, 255, -1)
-    return filled, comp
+    return filled
 
 
 def clean_balloon(img: np.ndarray, b: Bubble, labels: np.ndarray | None = None) -> bool:
-    """Apaga TODO o texto dentro do balão (até o que o OCR não detectou):
-    tudo que é escuro, está dentro do balão e tem tamanho de letra. Devolve False se não deu."""
-    got = _balloon_interior(img, b, labels)
-    if got is None:
-        return False
-    interior, white = got
-    if not (white > 0).any():
+    """Apaga TODO o texto dentro do balão (até o que o OCR não detectou e rastros cinza-claro
+    de texto antigo): tudo que é mais escuro que o fundo, está dentro do balão e tem tamanho
+    de letra. Devolve False se não deu."""
+    interior = _balloon_interior(img, b, labels)
+    if interior is None or not (interior > 0).any():
         return False
     lx, ly, lw, lh = b.meta["rect"]
+    region = img[ly:ly + lh, lx:lx + lw]
+    gray = cv2.cvtColor(region, cv2.COLOR_RGB2GRAY)
+    bg_level = float(np.percentile(gray[interior > 0], 90))
+    if bg_level <= 200:
+        return False  # balão escuro/hachurado: deixa a limpeza por linha cuidar
+    # "branco" = perto da cor do fundo. Rastros cinza-claro (ex.: 215 num balão 255) viram texto.
+    white = ((gray > max(200.0, bg_level - 25)) & (interior > 0)).astype(np.uint8) * 255
     holes = cv2.bitwise_and(interior, cv2.bitwise_not(white))
     n, hl, hs, _ = cv2.connectedComponentsWithStats(holes, connectivity=8)
     erase = np.zeros_like(interior)
@@ -299,7 +321,6 @@ def clean_balloon(img: np.ndarray, b: Bubble, labels: np.ndarray | None = None) 
         if hs[i, 3] <= 2.5 * b.line_h and hs[i, 2] <= 0.95 * lw:  # tamanho de letra, não arte
             erase[hl == i] = 255
     erase = cv2.bitwise_and(cv2.dilate(erase, np.ones((3, 3), np.uint8)), interior)
-    region = img[ly:ly + lh, lx:lx + lw]
     color = np.median(region[white > 0], axis=0).astype(np.uint8)
     region[erase > 0] = color
     b.bg = tuple(int(c) for c in color)

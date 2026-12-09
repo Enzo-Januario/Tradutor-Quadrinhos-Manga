@@ -43,23 +43,29 @@ def chapter_key(url: str) -> str:
     return f"{parts.netloc}{path}"
 
 
-def load_glossary(url: str) -> dict[str, str]:
+def load_glossary(url: str) -> tuple[dict[str, str], list[str]]:
     """Lê glossario.json a cada página (dá pra editar sem reiniciar o servidor).
-    A chave "*" vale pra tudo; outras chaves valem quando aparecem na URL."""
+    A seção "*" vale pra tudo; outras seções valem quando o nome aparece na URL.
+    Dentro de uma seção, "_notas" é um texto livre sobre os personagens."""
     try:
         data = json.loads(GLOSSARY_FILE.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {}
+        return {}, []
     except Exception as e:  # noqa: BLE001
         log.warning("glossario.json inválido: %s", e)
-        return {}
-    out: dict[str, str] = {}
-    for key, terms in data.items():
-        if key.startswith("_") or not isinstance(terms, dict):
+        return {}, []
+    terms: dict[str, str] = {}
+    notes: list[str] = []
+    for key, section in data.items():
+        if key.startswith("_") or not isinstance(section, dict):
             continue
         if key == "*" or key.lower() in url.lower():
-            out.update(terms)
-    return out
+            for k, v in section.items():
+                if k == "_notas":
+                    notes.extend(v if isinstance(v, list) else [str(v)])
+                elif not k.startswith("_"):
+                    terms[k] = v
+    return terms, notes
 
 
 def remember(chapter: str, pairs: list[tuple[str, str]]) -> None:
@@ -107,10 +113,8 @@ def translate(file: UploadFile = File(...), page: str = Form("")):
     t0 = time.time()
     try:
         with _work_lock:
-            context = {
-                "glossary": load_glossary(page),
-                "previous": list(_contexts.get(chapter, [])),
-            }
+            terms, notes = load_glossary(page)
+            context = {"glossary": terms, "notes": notes, "previous": list(_contexts.get(chapter, []))}
             out, bubbles = translate_page(data, translator, context=context)
             pairs = [(b.text, b.translation) for b in bubbles if b.translation]
             remember(chapter, pairs)

@@ -18,6 +18,8 @@ SYSTEM = (
     'Se vier "glossario", use EXATAMENTE aquelas traduções para esses nomes e termos. '
     'Se vier "contexto_anterior", são falas das páginas anteriores do mesmo capítulo, já '
     "traduzidas: use para manter nomes, pronomes, tom e continuidade, mas NÃO as traduza de novo. "
+    'Se vier "notas", são informações sobre os personagens (gênero, quem fala com quem): '
+    "use para acertar concordância de gênero e número. "
     'Traduza só a lista "textos". '
     'Responda APENAS com JSON no formato {"traducoes": ["...", "..."]}, '
     "com o mesmo número de itens de \"textos\" e na mesma ordem."
@@ -27,6 +29,8 @@ SYSTEM = (
 def _payload(texts: list[str], context: dict | None = None) -> str:
     data: dict = {}
     if context:
+        if context.get("notes"):
+            data["notas"] = context["notes"]
         if context.get("glossary"):
             data["glossario"] = context["glossary"]
         if context.get("previous"):
