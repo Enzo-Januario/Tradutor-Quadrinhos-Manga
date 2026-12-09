@@ -213,8 +213,10 @@ def attach_detected(groups: list[Bubble], dets) -> list[Bubble] | None:
                 break
         if owner is not None:
             by_det.setdefault(owner, []).append(g)
-        elif any(inside(d, cx, cy, g.line_h) for d in texts):
-            out.append(g)  # texto fora de balão (narração, placa...)
+        elif not texts or any(inside(d, cx, cy, g.line_h) for d in texts):
+            # texto fora de balão (narração, placa...). Se o modelo só detecta balões
+            # (sem classe de texto), não dá pra filtrar ruído: mantém tudo.
+            out.append(g)
     for i, gs in by_det.items():
         gs.sort(key=lambda g: (g.box[1], -g.box[0]))
         merged = make_bubble([ln for g in gs for ln in g.lines])

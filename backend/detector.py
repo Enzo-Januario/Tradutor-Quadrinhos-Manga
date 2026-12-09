@@ -35,7 +35,7 @@ def _kind_from_name(name: str) -> str:
         return "text_bubble" if n.startswith("text") else "bubble"
     if "text" in n:
         return "text_bubble"
-    return "bubble"
+    return "other"  # quadros/painéis ("comic", "panel", "frame") e classes desconhecidas: ignorados
 
 
 def _device():
@@ -76,8 +76,9 @@ class RTDetrDetector:
             x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
             if x1 - x0 < 4 or y1 - y0 < 4:
                 continue
-            name = self.model.config.id2label[int(label)]
-            out.append(Detection(_kind_from_name(name), (x0, y0, x1, y1), float(score)))
+            kind = _kind_from_name(self.model.config.id2label[int(label)])
+            if kind != "other":
+                out.append(Detection(kind, (x0, y0, x1, y1), float(score)))
         return out
 
 
@@ -100,12 +101,15 @@ class YoloSegDetector:
         out = []
         polys = r.masks.xy if r.masks is not None else [None] * len(r.boxes)
         for box, cls, score, poly in zip(r.boxes.xyxy.tolist(), r.boxes.cls.tolist(), r.boxes.conf.tolist(), polys):
+            kind = _kind_from_name(self.model.names[int(cls)])
+            if kind == "other":
+                continue
             x0, y0, x1, y1 = (int(round(v)) for v in box)
             mask = None
             if poly is not None and len(poly) >= 3:
                 mask = np.zeros((H, W), np.uint8)
                 cv2.fillPoly(mask, [np.round(poly).astype(np.int32)], 255)
-            out.append(Detection(_kind_from_name(self.model.names[int(cls)]), (x0, y0, x1, y1), float(score), mask))
+            out.append(Detection(kind, (x0, y0, x1, y1), float(score), mask))
         return out
 
 
