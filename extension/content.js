@@ -47,8 +47,25 @@
     }
   }
 
-  const send = (msg) =>
-    chrome.runtime.sendMessage(msg).catch((e) => ({ ok: false, error: String(e) }));
+  // Quando a extensão é recarregada, o script antigo continua vivo nas abas abertas mas perde
+  // a conexão ("Extension context invalidated"). Nesse caso ele se desliga em silêncio.
+  let dead = false;
+  function shutdown() {
+    dead = true;
+    auto = false;
+    queue.length = 0;
+    try { io.disconnect(); } catch {}
+    try { mo.disconnect(); } catch {}
+  }
+  const send = async (msg) => {
+    if (dead) return { ok: false, error: "extensão recarregada: aperte F5 nesta página" };
+    try {
+      return await chrome.runtime.sendMessage(msg);
+    } catch (e) {
+      if (/context invalidated/i.test(String(e))) shutdown();
+      return { ok: false, error: String(e) };
+    }
+  };
 
   async function toDataUrl(src) {
     const blob = await (await fetch(src)).blob();
@@ -138,7 +155,7 @@
   );
 
   // Se o site trocar o src (lazy loading, próxima página), reseta o estado
-  new MutationObserver((muts) => {
+  const mo = new MutationObserver((muts) => {
     for (const m of muts) {
       if (m.type === "attributes" && m.target.tagName === "IMG") {
         const img = m.target;
@@ -158,7 +175,8 @@
         });
       }
     }
-  }).observe(document.documentElement, {
+  });
+  mo.observe(document.documentElement, {
     subtree: true,
     childList: true,
     attributes: true,
@@ -184,9 +202,15 @@
     else io.disconnect(), near.clear();
   }
 
-  chrome.storage.sync.get({ auto: false }).then((s) => setAuto(s.auto));
+  // Modo automático só nos sites escolhidos no popup (lista "autoSites")
+  const host = location.hostname;
+  chrome.storage.sync
+    .get({ autoSites: [] })
+    .then((s) => setAuto(s.autoSites.includes(host)))
+    .catch(() => {});
   chrome.storage.onChanged.addListener((ch) => {
-    if (ch.auto) setAuto(ch.auto.newValue);
+    if (dead) return;
+    if (ch.autoSites) setAuto((ch.autoSites.newValue || []).includes(host));
   });
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

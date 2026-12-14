@@ -14,6 +14,11 @@ para português **direto no navegador**, trocando a imagem da página pela vers�
                                            └──────────────────────────────────────┘
 ```
 
+## Jeito rápido (Windows)
+
+Depois de instalar tudo (passos abaixo), dê dois cliques em **`backend/iniciar.bat`**.
+Ele ativa o `.venv`, aplica a configuração recomendada e sobe o servidor.
+
 ## 1. Rodar o backend
 
 ```bash
@@ -51,6 +56,30 @@ só um balão que continuar falhando fica no original.
 - **Glossário:** edite `backend/glossario.json` para fixar como nomes e termos são traduzidos.
   A seção `"*"` vale para tudo; uma seção com um pedaço da URL (ex.: `"one-piece"`) vale só
   para aquele mangá. Pode editar com o servidor ligado.
+
+### Leitura com modelo de visão (mais precisa)
+
+O EasyOCR acha o texto, mas erra pontuação e às vezes palavras. Com um modelo de visão, o
+servidor recorta os balões, monta uma folha numerada e pede a transcrição (1 chamada por página).
+
+| `READER` | Como | Observação |
+|---|---|---|
+| `ocr` (padrão) | — | Só EasyOCR, mais rápido |
+| `ollama` | `ollama pull qwen2.5vl:7b` | Local e grátis; no CPU acrescenta ~30–90 s por página |
+| `claude` | `ANTHROPIC_API_KEY` | Pago, rápido e muito preciso |
+
+Outro modelo de visão: `$env:VISION_MODEL="qwen3-vl:8b"` (exige Ollama 0.12.7+).
+
+### Leitura e tradução numa chamada só
+
+Quando `OLLAMA_MODEL` e `VISION_MODEL` são o mesmo modelo (ex.: `qwen2.5vl:7b`), o servidor lê e
+traduz cada página numa chamada só, e o modelo fica carregado na placa de vídeo sem trocar.
+É a configuração mais rápida. `COMBINED=0` desliga. Com a leitura por visão ligada, o EasyOCR
+só procura o texto numa imagem a 60% (`OCR_SCALE` muda isso).
+
+### Modelo de tradução maior
+
+`$env:OLLAMA_MODEL="qwen2.5:14b"` (~9 GB) traduz melhor que o 7b, mas é ~2× mais lento no CPU.
 
 ### Detector de balões (rede neural)
 

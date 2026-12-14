@@ -18,7 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
 from detector import get_detector
-from pipeline import get_reader, translate_page
+from pipeline import get_reader, is_combined, ocr_scale, translate_page
 from reader import get_text_reader
 from translators import get_translator
 
@@ -86,8 +86,10 @@ async def lifespan(_app):
     det = get_detector()
     rd = get_text_reader()
     log.info(
-        "Pronto. Tradutor: %s | Detector: %s | Leitura: %s",
+        "Pronto. Tradutor: %s | Detector: %s | Leitura: %s%s | OCR em %d%%",
         translator.name, det.name if det else "branco do balão", rd.name if rd else "EasyOCR",
+        " (lê e traduz numa chamada só)" if is_combined(rd, translator) else "",
+        round(ocr_scale(rd) * 100),
     )
     yield
 

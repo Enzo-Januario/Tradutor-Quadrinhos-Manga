@@ -33,6 +33,46 @@ PROMPT = (
     'Se um recorte não tiver texto legível, use "".'
 )
 
+PROMPT_COMBINED = (
+    "A imagem tem recortes de balões de mangá/quadrinhos em inglês. Cada recorte tem um número "
+    "em vermelho à esquerda: [1], [2]... Para cada recorte: "
+    "(1) en: transcreva EXATAMENTE o texto em inglês, juntando as linhas numa frase só e mantendo "
+    "a pontuação (reticências ..., !, ?); "
+    "(2) pt: traduza para o português do Brasil de forma natural e coloquial, como numa boa "
+    "scanlation brasileira, mantendo o tom do personagem e concisa para caber no balão. "
+    "Os recortes estão em ordem de leitura e são da mesma página: use os vizinhos como contexto. "
+    "{extras}"
+    "Leitura aproximada feita por OCR, só para ajudar (pode ter erros): {hints}. "
+    'Responda APENAS com JSON no formato {{"baloes": {{"1": {{"en": "...", "pt": "..."}}}}}}, '
+    "com um item para cada número. "
+    'Se um recorte não tiver texto legível, use "" nos dois campos.'
+)
+
+
+def _extras(context: dict | None) -> str:
+    """Glossário, notas de personagem e falas anteriores, no formato do prompt combinado."""
+    if not context:
+        return ""
+    parts = []
+    if context.get("glossary"):
+        parts.append(
+            "Glossário obrigatório (use exatamente estas traduções): "
+            + json.dumps(context["glossary"], ensure_ascii=False) + ". "
+        )
+    if context.get("notes"):
+        parts.append(
+            "Notas sobre os personagens (use para concordância de gênero e número): "
+            + " ".join(context["notes"]) + " "
+        )
+    if context.get("previous"):
+        prev = [{"en": en, "pt": pt} for en, pt in context["previous"]]
+        parts.append(
+            "Falas anteriores do capítulo, já traduzidas (só contexto, NÃO traduza de novo): "
+            + json.dumps(prev, ensure_ascii=False) + ". "
+        )
+    return "".join(parts)
+
+
 LABEL_W = 80  # largura da coluna do número
 GAP = 16
 TARGET_LINE_H = 30  # escala os recortes para letras de ~30 px (bom para modelos de visão)
@@ -137,6 +177,42 @@ class _VisionReader:
         return out
 
 
+    def read_translate(self, img: np.ndarray, bubbles, context: dict | None = None):
+        """Lê E traduz numa chamada só. Devolve [(en, pt), ...]; None onde não veio
+        (o pipeline traduz depois só o que faltar)."""
+        out: list[tuple[str | None, str | None]] = [(None, None)] * len(bubbles)
+        extras = _extras(context)
+        for ids, sheet in build_sheets(img, bubbles):
+            hints = json.dumps({str(i): bubbles[i - 1].text for i in ids}, ensure_ascii=False)
+            buf = io.BytesIO()
+            sheet.save(buf, format="PNG")
+            prompt = PROMPT_COMBINED.format(extras=extras, hints=hints)
+            try:
+                raw = self._ask(base64.b64encode(buf.getvalue()).decode(), prompt)
+                m = re.search(r"\{.*\}", raw, re.S)
+                if not m:
+                    raise ValueError(f"resposta sem JSON: {raw[:200]}")
+                data = json.loads(m.group(0))
+                items = data.get("baloes", data)
+                if isinstance(items, list):
+                    items = {str(i + 1): v for i, v in enumerate(items)}
+                items = {str(k).strip("[] "): v for k, v in items.items()}
+            except Exception as e:  # noqa: BLE001
+                log.warning("leitura+tradução com %s falhou (%s); usando OCR + tradutor", self.name, e)
+                continue
+            for i in ids:
+                item = items.get(str(i))
+                if not isinstance(item, dict):
+                    continue
+                en = re.sub(r"\s+", " ", str(item.get("en") or "")).strip() or None
+                pt = re.sub(r"\s+", " ", str(item.get("pt") or "")).strip() or None
+                if en and len(en) > 3 * len(bubbles[i - 1].text) + 25:
+                    log.warning("leitura descartada (longa demais): %r", en[:80])
+                    en, pt = None, None
+                out[i - 1] = (en, pt)
+        return out
+
+
 class OllamaReader(_VisionReader):
     name = "ollama"
 
@@ -175,7 +251,7 @@ class ClaudeReader(_VisionReader):
     def _ask(self, png_b64: str, prompt: str) -> str:
         msg = self.client.messages.create(
             model=self.model,
-            max_tokens=2048,
+            max_tokens=4096,
             messages=[{
                 "role": "user",
                 "content": [

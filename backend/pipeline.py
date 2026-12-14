@@ -74,8 +74,10 @@ class Bubble:
         return float(np.median([l.h for l in self.lines]))
 
 
-def detect_lines(img: np.ndarray, min_conf: float = 0.2) -> list[Line]:
-    results = get_reader().readtext(img, paragraph=False)
+def detect_lines(img: np.ndarray, min_conf: float = 0.2, scale: float = 1.0) -> list[Line]:
+    """scale < 1 procura o texto numa versão menor da imagem (bem mais rápido); a leitura
+    das letras continua na imagem original."""
+    results = get_reader().readtext(img, paragraph=False, mag_ratio=scale)
     lines = []
     for pts, text, conf in results:
         text = text.strip()
@@ -463,6 +465,26 @@ def render(img: Image.Image, bubbles: list[Bubble]) -> Image.Image:
 # ---------------------------------------------------------------- tudo junto
 
 
+def ocr_scale(reader) -> float:
+    """Com leitura por visão, o EasyOCR só precisa ACHAR o texto: dá pra procurar numa imagem
+    menor (60%). Sem ela, ele também lê, então usa o tamanho original. OCR_SCALE muda isso."""
+    env = os.getenv("OCR_SCALE")
+    if env:
+        return float(env)
+    return 0.6 if reader else 1.0
+
+
+def _model_of(obj) -> str | None:
+    return getattr(getattr(obj, "primary", obj), "model", None)
+
+
+def is_combined(reader, translator) -> bool:
+    """Leitura e tradução numa chamada só quando os dois usam o MESMO modelo (COMBINED=0 desliga)."""
+    if not reader or os.getenv("COMBINED", "auto") == "0" or not hasattr(reader, "read_translate"):
+        return False
+    return _model_of(reader) is not None and _model_of(reader) == _model_of(translator)
+
+
 def translate_page(
     data: bytes, translator, ocr=detect_lines, context: dict | None = None, detector="auto", reader="auto"
 ) -> tuple[bytes, list[Bubble]]:
@@ -483,29 +505,43 @@ def translate_page(
         from detector import get_detector
 
         detector = get_detector()
-    groups = group_lines(ocr(arr))
+    if reader == "auto":
+        from reader import get_text_reader
+
+        reader = get_text_reader()
+
+    if ocr is detect_lines:
+        lines = detect_lines(arr, scale=ocr_scale(reader))
+    else:
+        lines = ocr(arr)
+    groups = group_lines(lines)
     lap("ocr")
     labels = None
     bubbles = attach_detected(groups, detector.detect(arr)) if (detector and groups) else None
     lap("detector")
     if bubbles is None:  # sem detector (ou ele não achou nada): detecção pelo branco do balão
         bubbles, labels = attach_balloons(arr, groups)
-    if reader == "auto":
-        from reader import get_text_reader
 
-        reader = get_text_reader()
     if reader and bubbles:
         # relê cada balão com o modelo de visão (antes de apagar o texto original!)
-        for b, text in zip(bubbles, reader.read(arr, bubbles)):
-            if text:
-                b.text, upper = normalize_text(text)
+        if is_combined(reader, translator):
+            results = reader.read_translate(arr, bubbles, context)  # lê e traduz numa chamada só
+        else:
+            results = [(t, None) for t in reader.read(arr, bubbles)]
+        for b, (en, pt) in zip(bubbles, results):
+            if en:
+                b.text, upper = normalize_text(en)
                 b.was_upper = b.was_upper or upper  # o OCR vê bem se era tudo maiúsculo
-        lap("leitura")
+            if pt:
+                b.translation = pt
+        lap("leitura+traducao" if is_combined(reader, translator) else "leitura")
+
     if bubbles:
-        translations = translator.translate([b.text for b in bubbles], context)
-        lap("traducao")
-        for b, t in zip(bubbles, translations):
-            b.translation = t
+        todo = [b for b in bubbles if not b.translation]  # o que ainda falta traduzir
+        if todo:
+            for b, t in zip(todo, translator.translate([b.text for b in todo], context)):
+                b.translation = t
+            lap("traducao")
         arr = clean_text(arr, bubbles, labels)
         pil = render(Image.fromarray(arr), bubbles)
     out = io.BytesIO()

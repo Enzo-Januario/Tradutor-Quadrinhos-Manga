@@ -1,4 +1,4 @@
-const DEFAULTS = { server: "http://localhost:8000", auto: false };
+const DEFAULTS = { server: "http://localhost:8000", autoSites: [] };
 const $ = (id) => document.getElementById(id);
 const status = (text, cls = "") => Object.assign($("status"), { textContent: text, className: cls });
 
@@ -27,14 +27,27 @@ async function sendToTab(msg) {
 (async () => {
   const s = await chrome.storage.sync.get(DEFAULTS);
   $("server").value = s.server;
-  $("auto").checked = s.auto;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  let host = "";
+  try {
+    const u = new URL(tab.url);
+    if (u.protocol.startsWith("http")) host = u.hostname;
+  } catch {}
+  $("site").textContent = host ? `só em ${host}` : "não disponível nesta aba";
+  $("auto").disabled = !host;
+  $("auto").checked = !!host && s.autoSites.includes(host);
   checkServer(s.server);
 
   $("server").addEventListener("change", (e) => {
     chrome.storage.sync.set({ server: e.target.value.trim() });
     checkServer(e.target.value.trim());
   });
-  $("auto").addEventListener("change", (e) => chrome.storage.sync.set({ auto: e.target.checked }));
+  $("auto").addEventListener("change", async (e) => {
+    const { autoSites } = await chrome.storage.sync.get({ autoSites: [] });
+    const set = new Set(autoSites);
+    e.target.checked ? set.add(host) : set.delete(host);
+    chrome.storage.sync.set({ autoSites: [...set] });
+  });
 
   $("go").addEventListener("click", async () => {
     try {
