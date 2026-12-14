@@ -75,7 +75,7 @@ Outro modelo de visão: `$env:VISION_MODEL="qwen3-vl:8b"` (exige Ollama 0.12.7+)
 Quando `OLLAMA_MODEL` e `VISION_MODEL` são o mesmo modelo (ex.: `qwen2.5vl:7b`), o servidor lê e
 traduz cada página numa chamada só, e o modelo fica carregado na placa de vídeo sem trocar.
 É a configuração mais rápida. `COMBINED=0` desliga. Com a leitura por visão ligada, o EasyOCR
-só procura o texto numa imagem a 60% (`OCR_SCALE` muda isso).
+só procura o texto numa imagem a 75% (`OCR_SCALE` muda isso).
 
 ### Modelo de tradução maior
 
@@ -93,6 +93,13 @@ Com detector, o tradutor junta os blocos de texto do mesmo balão, apaga todo o 
 (inclusive o que o OCR não leu), centraliza a tradução, funciona com balões cortados pela borda
 do painel e ignora "texto" que o OCR inventa no meio do desenho. Ajuste a sensibilidade com
 `DETECTOR_THRESHOLD` (padrão 0.35). Se o detector não carregar, o servidor avisa e usa o modo sem rede neural.
+
+### Visual do texto
+
+- Fonte de quadrinhos **Comic Neue Bold** (licença OFL, em `backend/fonts/`), com traço engrossado.
+- O texto acompanha o **formato do balão**: linhas curtas no topo e na base, longas no meio,
+  centralizado na parte "de dentro" do balão (ignora o rabinho e a parte cortada pela borda).
+- **Hifenização em português** (`pyphen`), só quando a palavra não cabe nem diminuindo a fonte.
 
 ### Fonte
 

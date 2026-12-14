@@ -24,7 +24,7 @@ async function translateImage(msg) {
   }
 }
 
-async function doTranslate({ src, dataUrl, page }) {
+async function doTranslate({ src, dataUrl, page, title }) {
   const { server } = await chrome.storage.sync.get(DEFAULTS);
 
   const imgResp = await fetch(dataUrl || src, { credentials: "include" });
@@ -34,6 +34,7 @@ async function doTranslate({ src, dataUrl, page }) {
   const form = new FormData();
   form.append("file", blob, "pagina");
   form.append("page", page || ""); // URL do capítulo: o servidor usa pra lembrar o contexto
+  form.append("title", title || ""); // título da aba: ajuda a achar a seção certa do glossário
   let resp;
   try {
     resp = await fetch(`${server.replace(/\/$/, "")}/translate`, { method: "POST", body: form });

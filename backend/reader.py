@@ -41,6 +41,7 @@ PROMPT_COMBINED = (
     "(2) pt: traduza para o português do Brasil de forma natural e coloquial, como numa boa "
     "scanlation brasileira, mantendo o tom do personagem e concisa para caber no balão. "
     "Os recortes estão em ordem de leitura e são da mesma página: use os vizinhos como contexto. "
+    'Traduza o SENTIDO, não palavra por palavra, como um tradutor profissional de mangá faria. Exemplos: "As I do for you." -> "Assim como eu por você."; "One cannot exist without the other." -> "Um não pode existir sem o outro."; "That\'s what I believe." -> "É nisso que eu acredito."; "I\'m counting on you!" -> "Conto com você!"; "No way!" -> "De jeito nenhum!". Uma fala pode continuar de um balão para o próximo (ex.: "Everything would be fine if..." / "...everyone felt like you."): traduza cada pedaço de forma que a frase faça sentido junta, mantendo as reticências. '
     "{extras}"
     "Leitura aproximada feita por OCR, só para ajudar (pode ter erros): {hints}. "
     'Responda APENAS com JSON no formato {{"baloes": {{"1": {{"en": "...", "pt": "..."}}}}}}, '
@@ -79,13 +80,18 @@ TARGET_LINE_H = 30  # escala os recortes para letras de ~30 px (bom para modelos
 
 
 def _crop_box(b, W: int, H: int) -> tuple[int, int, int, int]:
-    if "rect" in b.meta:
+    if "rect" in b.meta and not b.meta.get("block"):  # bloco: recorta só o texto dele
         x, y, w, h = b.meta["rect"]
         x0, y0, x1, y1 = x, y, x + w, y + h
     else:
+        # bloco/texto solto: margem maior em cima e embaixo, pra pegar reticências que o OCR
+        # não marcou como linha (ex.: "BUT" com "..." embaixo)
         x0, y0, x1, y1 = b.box
-        pad = int(b.line_h * 0.6)
-        x0, y0, x1, y1 = x0 - pad, y0 - pad, x1 + pad, y1 + pad
+        pad, vpad = int(b.line_h * 0.6), int(b.line_h * 0.8)
+        x0, y0, x1, y1 = x0 - pad, y0 - vpad, x1 + pad, y1 + vpad
+        if b.meta.get("limits"):  # bloco: não deixa o recorte pegar o texto do bloco vizinho
+            lx0, ly0, lx1, ly1 = b.meta["limits"]
+            x0, y0, x1, y1 = max(x0, int(lx0)), max(y0, int(ly0)), min(x1, int(lx1)), min(y1, int(ly1))
     return max(0, x0), max(0, y0), min(W, x1), min(H, y1)
 
 
@@ -209,6 +215,10 @@ class _VisionReader:
                 if en and len(en) > 3 * len(bubbles[i - 1].text) + 25:
                     log.warning("leitura descartada (longa demais): %r", en[:80])
                     en, pt = None, None
+                from pipeline import untranslated
+
+                if en and pt and untranslated(pt, en):
+                    pt = None  # devolveu o inglês no lugar da tradução: o tradutor refaz
                 out[i - 1] = (en, pt)
         return out
 

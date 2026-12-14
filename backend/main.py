@@ -105,7 +105,7 @@ def health():
 
 
 @app.post("/translate")
-def translate(file: UploadFile = File(...), page: str = Form("")):
+def translate(file: UploadFile = File(...), page: str = Form(""), title: str = Form("")):
     data = file.file.read()
     if not data:
         raise HTTPException(400, "imagem vazia")
@@ -120,7 +120,7 @@ def translate(file: UploadFile = File(...), page: str = Form("")):
     try:
         with _work_lock:
             t0 = time.time()  # mede só o processamento, não a espera na fila
-            terms, notes = load_glossary(page)
+            terms, notes = load_glossary(f"{page} {title}")  # seção pode estar na URL ou no título da aba
             context = {"glossary": terms, "notes": notes, "previous": list(_contexts.get(chapter, []))}
             out, bubbles = translate_page(data, translator, context=context)
             pairs = [(b.text, b.translation) for b in bubbles if b.translation]

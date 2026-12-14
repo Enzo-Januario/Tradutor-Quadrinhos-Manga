@@ -15,6 +15,7 @@ SYSTEM = (
     "de cada personagem. Seja conciso para caber no balão. Os textos vieram de OCR e podem ter "
     "pequenos erros: corrija pelo contexto. Os itens estão em ordem de leitura e fazem parte da "
     "mesma página, então use os vizinhos como contexto. "
+    'Traduza o SENTIDO, não palavra por palavra, como um tradutor profissional de mangá faria. Exemplos: "As I do for you." -> "Assim como eu por você."; "One cannot exist without the other." -> "Um não pode existir sem o outro."; "That\'s what I believe." -> "É nisso que eu acredito."; "I\'m counting on you!" -> "Conto com você!"; "No way!" -> "De jeito nenhum!". Uma fala pode continuar de um balão para o próximo (ex.: "Everything would be fine if..." / "...everyone felt like you."): traduza cada pedaço de forma que a frase faça sentido junta, mantendo as reticências. '
     'Se vier "glossario", use EXATAMENTE aquelas traduções para esses nomes e termos. '
     'Se vier "contexto_anterior", são falas das páginas anteriores do mesmo capítulo, já '
     "traduzidas: use para manter nomes, pronomes, tom e continuidade, mas NÃO as traduza de novo. "

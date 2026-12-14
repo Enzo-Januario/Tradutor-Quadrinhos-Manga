@@ -1,9 +1,6 @@
 {
-  "_como_usar": "Termos aqui são traduzidos sempre do mesmo jeito (só com TRANSLATOR=ollama ou claude). A seção '*' vale para todos os mangás. Para valer só num mangá, crie uma seção com um pedaço da URL dele (ex.: 'one-piece'). Dentro da seção, '_notas' descreve os personagens (gênero etc.) para acertar a concordância. Pode editar com o servidor ligado; vale a partir da próxima página.",
-  "*": {
-    "Onii-chan": "Onii-chan",
-    "Senpai": "Senpai"
-  },
+  "_como_usar": "Termos aqui são traduzidos sempre do mesmo jeito (só com TRANSLATOR=ollama ou claude). A seção '*' vale para todos os mangás: deixe vazia ou só com termos que você quer em TODOS. Para valer só num mangá, crie uma seção com um pedaço da URL ou do TÍTULO DA ABA dele (ex.: 'zelda', 'one-piece'). Dentro da seção, '_notas' descreve os personagens (gênero etc.) para acertar a concordância. Só os termos que aparecem na página são enviados ao modelo. Pode editar com o servidor ligado.",
+  "*": {},
   "zelda": {
     "_notas": [
       "Midna é mulher (use feminino quando ela fala de si: 'obrigada', 'cansada').",

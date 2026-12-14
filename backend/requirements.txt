@@ -7,6 +7,8 @@ pillow>=10.1
 numpy>=1.26
 deep-translator>=1.11
 requests>=2.31
+# hifenização em português no desenho do texto
+pyphen>=0.14
 # detector de balões pronto (RT-DETR); baixa ~170 MB do Hugging Face na 1ª vez
 transformers>=4.52
 # opcional, só se usar TRANSLATOR=claude
